@@ -1,0 +1,36 @@
+# © 2026 crypthoda. All rights reserved.
+# two male pedestrians (A, B), local time
+actors 20 46
+time 16 30
+# starting positions: actor X Y heading
+start A -5.15 0 270
+start B 0.81 0 97
+
+# camera X Y height targetX targetY targetHeight
+camera -1.84 -5.42 0.61 -1.84 0 0.01
+show
+wait 400
+walk A -0.74 0
+look B A 3800
+wait 3700
+face A B
+face B A
+wait 550
+
+# shot over B's shoulder
+camera 1.58 -0.91 0.70 -0.45 0 0.51
+wait 200
+talk A B 2670
+
+# reverse
+camera -2.04 -0.96 0.68 0.26 0 0.49
+wait 170
+talk B A 2670
+
+# departure
+camera 0.38 -4.58 2.65 0 0.36 0.06
+wait 400
+walk B 6 2.8
+wait 380
+walk A -6 3.1
+wait 3200

@@ -1,0 +1,111 @@
+"use strict";
+const stageMeta={width:1202,height:902,originX:602,originY:451,pixelsPerUnit:36,x:2495,y:-1681.5};
+const sceneLocation={x:2495,y:-1681.5};
+const scoutMeta={width:1202,height:902,originX:602,originY:451,pixelsPerUnit:36*20/28,x:-2310,y:-1621.974};
+const stageImage=typeof Image==="function"?new Image():null,scoutImage=typeof Image==="function"?new Image():null,radarImage=typeof Image==="function"?new Image():null;
+let offlineImage=null,offlineMeta=null,previewGeneration=0;
+const $=s=>document.querySelector(s), state={scene:null,example:null,token:null,history:[],busy:false,tab:"actors",selected:4,camera:4,drag:null,map:null,heightDrag:null,elevation:null};
+const models=[7,20,23,46,60], names={camera:"Камера",show:"Выход из затемнения",wait:"Пауза",walk:"Движение",look:"Взгляд",face:"Поворот",talk:"Разговор"};
+const defaults={camera:["camera",0,-4,1,0,0,.4],wait:["wait",1000],walk:["walk","A",0,0],look:["look","A","B",1000],face:["face","A","B"],talk:["talk","A","B",2000]};
+const fields={camera:[["Положение X",1,-20,20,.01,"влево / вправо"],["Положение Y",2,-20,20,.01,"вперёд / назад"],["Высота камеры",3,-20,20,.01,"выше / ниже"],["Цель X",4,-20,20,.01,"точка взгляда: горизонталь"],["Цель Y",5,-20,20,.01,"точка взгляда: глубина"],["Высота цели",6,-20,20,.01,"выше / ниже"]],walk:[["Куда идти: X",2,-20,20,.01,"горизонталь"],["Куда идти: Y",3,-20,20,.01,"глубина"]],wait:[["Длительность",1,1,60000,1,"миллисекунды (1000 = 1 сек.)"]],look:[["Длительность взгляда",3,1,60000,1,"миллисекунды"]],talk:[["Длительность жеста",3,1,60000,1,"миллисекунды"]]};
+function parse(text){const rows=text.split("\n").map(x=>x.split("#")[0].trim()).filter(Boolean).map(x=>x.split(/\s+/).map((v,i)=>i===0||["A","B"].includes(v)?v:Number(v)));if(rows.length<6||rows.slice(0,6).map(x=>x[0]).join(" ")!=="actors time start start camera show")throw Error("Некорректная структура исходной сцены");return rows}
+function source(){return "# Game Movies Studio GUI — standalone scene\n"+state.scene.map(x=>x.join(" ")).join("\n")+"\n"}
+function remember(){state.history.push(JSON.stringify(state.scene));if(state.history.length>100)state.history.shift()}
+function change(fn){remember();fn();render()}
+function e(tag,cls,text){const a=document.createElement(tag);if(cls)a.className=cls;if(text!==undefined)a.textContent=text;return a}
+function button(text,fn,disabled=false){const b=e("button","",text);b.type="button";b.onclick=fn;b.disabled=disabled;return b}
+function select(label,values,value,fn,display=String){const row=e("div","row");row.append(e("span","muted",label));const s=e("select");s.setAttribute("aria-label",label);for(const v of values){const o=e("option","",display(v));o.value=v;o.selected=v===value;s.append(o)}s.onchange=()=>{remember();fn(typeof value==="number"?Number(s.value):s.value);refresh()};row.append(s);return row}
+function control(label,v,min,max,step,fn,hint=""){const row=e("div","control"),lab=e("label","",label),r=e("input"),n=e("input");if(hint)lab.append(document.createTextNode(" · "),e("small","",hint));r.type="range";n.type="number";for(const x of [r,n]){x.min=min;x.max=max;x.step=step;x.value=v;x.setAttribute("aria-label",label+(x===n?" (число)":" (ползунок)"))}let recorded=false;const apply=value=>{const x=Number(value);if(!Number.isFinite(x)||x<min||x>max)return;if(!recorded){remember();recorded=true}fn(x);r.value=x;n.value=x;refresh()};r.oninput=()=>apply(r.value);r.onchange=()=>{recorded=false};n.onchange=()=>{if(n.value!==""&&n.validity.valid)apply(n.value);else n.value=r.value;recorded=false};row.append(lab,r,n);return row}
+function field(arr,[label,i,min,max,step,hint]){return control(label,arr[i],min,max,step,x=>arr[i]=x,hint)}
+function setTab(tab){state.tab=tab;document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===tab)));for(const t of ["location","actors","camera","timeline","shoot"])$("#pane-"+t).hidden=t!==tab;document.querySelector("main.layout")?.classList.toggle("world-mode",tab==="location");if(state.scene)refresh()}
+function cameraIndices(){return state.scene.flatMap((row,i)=>row[0]==="camera"?[i]:[])}
+function titleFor(index){const row=state.scene[index],op=row[0];return op==="camera"?"Ракурс "+(cameraIndices().indexOf(index)+1):names[op]||op}
+function describe(row){const [op,a,b,c,d]=row;switch(op){case "camera":return "X "+a+" · Y "+b+" · H "+c;case "show":return "Обязательно";case "walk":return a+" → ("+b+", "+c+")";case "wait":return (a/1000).toFixed(2)+" сек.";case "look":case "talk":return a+" → "+b+" · "+(c/1000).toFixed(2)+" сек.";case "face":return a+" → "+b;default:return ""}}
+function normalize(){if(!state.scene[state.selected]||state.selected<4)state.selected=4;if(!cameraIndices().includes(state.camera))state.camera=4}
+function refresh(){normalize();$("#raw").value=source();$("#undo").disabled=state.busy||!state.history.length;$("#count").textContent=String(state.scene.length-4)+" действий";document.querySelectorAll(".actionrow").forEach(el=>{const i=Number(el.dataset.index);if(state.scene[i])el.querySelector("small").textContent=describe(state.scene[i])});drawMap()}
+function actorName(id){return id===20?"20 — жёлтый":id===46?"46 — белый":String(id)+" — модель"}
+function renderSetup(){const [actors,time,a,b]=state.scene,setup=$("#setup");setup.replaceChildren();const groups=e("div","groups");for(const [row,modelIndex,color] of [[a,1,"🟡"],[b,2,"🔵"]]){const group=e("div","group");group.append(e("h3","",color+" Актёр "+row[1]),select("Модель",models,actors[modelIndex],v=>actors[modelIndex]=v,actorName),field(row,["Позиция X",2,-12,12,.01,"горизонталь"]),field(row,["Позиция Y",3,-12,12,.01,"глубина"]),field(row,["Направление",4,0,360,1,"угол в градусах"]));groups.append(group)}setup.append(groups);const g=e("div","group");g.append(e("h3","","Время суток"),field(time,["Часы",1,0,23,1]),field(time,["Минуты",2,0,59,1]));setup.append(g)}
+function renderCameraFields(row){const wrap=e("div","groups");for(const [title,fs] of [["Положение камеры",fields.camera.slice(0,3)],["Точка взгляда",fields.camera.slice(3)]]){const g=e("div","group");g.append(e("h3","",title));for(const f of fs)g.append(field(row,f));wrap.append(g)}return wrap}
+function renderCamera(){const box=$("#camera-editor");box.replaceChildren();const indices=cameraIndices(),s=e("select");s.setAttribute("aria-label","Ракурс камеры");indices.forEach(i=>{const o=e("option","",titleFor(i)+" · действие "+(i-3));o.value=i;o.selected=i===state.camera;s.append(o)});s.onchange=()=>{state.camera=Number(s.value);renderCamera();refresh()};const row=e("div","toolbar");row.append(e("span","muted","Выбранный ракурс"),s,button("+ Новый ракурс",()=>change(()=>{state.scene.push([...defaults.camera]);state.camera=state.scene.length-1;state.selected=state.camera})));box.append(row,renderCameraFields(state.scene[state.camera]))}
+function renderTimeline(){const list=$("#steps"),box=$("#inspector");list.replaceChildren();box.replaceChildren();state.scene.slice(4).forEach((row,k)=>{const index=k+4,b=button("",()=>{state.selected=index;renderTimeline();refresh()});b.className="actionrow";b.dataset.index=index;b.setAttribute("aria-pressed",String(index===state.selected));b.append(e("span","index",String(k+1).padStart(2,"0")),e("strong","",titleFor(index)),e("small","",describe(row)));list.append(b)});const index=state.selected,row=state.scene[index],type=row[0],g=e("div","group"),head=e("div","stephead"),tools=e("div","toolbar");head.append(e("h3","",titleFor(index)));if(index>=6){tools.append(button("↑",()=>change(()=>{[state.scene[index-1],state.scene[index]]=[state.scene[index],state.scene[index-1]];state.selected--}),index===6),button("↓",()=>change(()=>{[state.scene[index+1],state.scene[index]]=[state.scene[index],state.scene[index+1]];state.selected++}),index===state.scene.length-1),button("Дубль",()=>change(()=>{state.scene.splice(index+1,0,[...row]);state.selected++})),button("Удалить",()=>change(()=>{state.scene.splice(index,1);state.selected=Math.max(4,index-1)})))}else tools.append(e("small","","Обязательно"));head.append(tools);g.append(head);if(type==="camera"){g.append(button("Настроить ракурс →",()=>{state.camera=index;renderCamera();setTab("camera")}))}else if(type==="show"){g.append(e("p","sub","Снимает затемнение после первого ракурса."))}else{if(["walk","look","face","talk"].includes(type))g.append(select("Кто действует",["A","B"],row[1],v=>{row[1]=v;if(type!=="walk")row[2]=v==="A"?"B":"A";renderTimeline()}));if(["look","face","talk"].includes(type))g.append(e("p","sub","Другой актёр — цель: "+row[2]));for(const f of fields[type]||[])g.append(field(row,f));if(type==="walk")g.append(e("p","sub","Следующее действие начинается сразу. Вставь паузу, если нужно дождаться движения."))}box.append(g)}
+function drawMap(){const canvas=$("#map"),ctx=canvas.getContext("2d"),W=canvas.width,H=canvas.height;ctx.clearRect(0,0,W,H);ctx.fillStyle="#10171a";ctx.fillRect(0,0,W,H);
+const a=state.scene[2],b=state.scene[3],pos={A:[a[2],a[3]],B:[b[2],b[3]]},heading={A:a[4],B:b[4]};let i=state.tab==="actors"?4:state.tab==="camera"?state.camera:state.selected;let camera=state.scene[4];
+for(let k=4;k<=i;k++){const r=state.scene[k];if(r[0]==="camera")camera=r;if(r[0]==="walk")pos[r[1]]=[r[2],r[3]]}
+const vals=[...pos.A,...pos.B,camera[1],camera[2],camera[4],camera[5]],bound=Math.max(14,Math.ceil(Math.max(...vals.map(Math.abs))+1)),scale=state.drag?.scale??Math.min(W,H)/(2*bound+1),px=x=>W/2+x*scale,py=y=>H/2-y*scale;
+const loaded=img=>img?.complete&&img.naturalWidth>0;
+const isDefault=sceneLocation.x===stageMeta.x&&sceneLocation.y===stageMeta.y;
+const stageNotice=$("#stage-location");
+if(loaded(radarImage)){
+ const u=(sceneLocation.x+3000)*1536/6000,v=(3000-sceneLocation.y)*1536/6000,halfW=W/(2*scale)*1536/6000,halfH=H/(2*scale)*1536/6000;
+ const sx=Math.max(0,u-halfW),sy=Math.max(0,v-halfH),ex=Math.min(1536,u+halfW),ey=Math.min(1536,v+halfH);
+ if(ex>sx&&ey>sy){ctx.imageSmoothingEnabled=false;ctx.drawImage(radarImage,sx,sy,ex-sx,ey-sy,W/2+(sx-u)*6000/1536*scale,H/2+(sy-v)*6000/1536*scale,(ex-sx)*6000/1536*scale,(ey-sy)*6000/1536*scale);ctx.imageSmoothingEnabled=true}
+}
+let captured=false,scouted=false;
+function drawCaptured(img,meta){if(!loaded(img))return false;const dx=meta.x-sceneLocation.x,dy=meta.y-sceneLocation.y,ratio=scale/meta.pixelsPerUnit,left=W/2+dx*scale-meta.originX*ratio,top=H/2-dy*scale-meta.originY*ratio,w=meta.width*ratio,h=meta.height*ratio;if(left>=W||top>=H||left+w<=0||top+h<=0)return false;ctx.drawImage(img,left,top,w,h);return true}
+let offline=false;
+if(offlineMeta&&offlineMeta.x===sceneLocation.x&&offlineMeta.y===sceneLocation.y)offline=drawCaptured(offlineImage,offlineMeta);
+if(!offline){if(isDefault)captured=drawCaptured(stageImage,stageMeta);else scouted=drawCaptured(scoutImage,scoutMeta)}
+ctx.fillStyle="rgba(14,19,21,.14)";ctx.fillRect(0,0,W,H);
+const caption=$("#mapcaption");if(caption)caption.textContent=offline?"АВТОНОМНЫЙ РЕНДЕР GTA":captured?"GTA · ВИД СВЕРХУ":scouted?"СНИМОК РАЗВЕДКИ + КАРТА":"РАДАР · НОВАЯ ПЛОЩАДКА";
+if(stageNotice)stageNotice.textContent="Центр X "+sceneLocation.x.toFixed(3)+" / Y "+sceneLocation.y.toFixed(3)+(offline?" · модели и текстуры GTA, покрытие "+Math.round(offlineMeta.coverage*100)+"%; поверхность Z ≈ "+(offlineMeta.centerZ===null?"?":offlineMeta.centerZ.toFixed(2))+" (не коллизия).":isDefault?" · текущая сцена":scouted?" · снимок соседней точки; жёлтый NPC — контрольная метка. Остальная область — радар.":" · обзорная карта, детальный кадр ещё не снят.")+(isDefault?"":" Перенос полной сцены пока не доступен.");
+const cameraMarkers=[{label:"C",row:camera,x:1,y:2,limit:20},{label:"Цель",row:camera,x:4,y:5,limit:20}];
+const markers=state.tab==="actors"?[{label:"A",row:a,x:2,y:3,limit:12},{label:"B",row:b,x:2,y:3,limit:12},...cameraMarkers]:state.tab==="camera"?cameraMarkers:[];
+state.map={scale,markers};
+function line(x1,y1,x2,y2,color,width=1){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+for(let v=-bound;v<=bound;v++){line(px(v),0,px(v),H,v===0?"rgba(230,241,231,.45)":"rgba(230,241,231,.12)");line(0,py(v),W,py(v),v===0?"rgba(230,241,231,.45)":"rgba(230,241,231,.12)")}
+ctx.font="12px system-ui";ctx.fillStyle="#e0eae4";ctx.fillText("Y+",W/2+9,18);ctx.fillText("X+",W-27,H/2-9);ctx.fillText("0",W/2+8,H/2+16);
+function dot(x,y,color,label){ctx.beginPath();ctx.arc(px(x),py(y),10,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle="#112028";ctx.lineWidth=2;ctx.stroke();ctx.font="bold 13px system-ui";ctx.fillStyle="#10171a";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(label,px(x),py(y));ctx.textAlign="left";ctx.textBaseline="alphabetic"}
+ctx.setLineDash([6,5]);line(px(camera[1]),py(camera[2]),px(camera[4]),py(camera[5]),"#b9f08b",2);ctx.setLineDash([]);ctx.beginPath();ctx.arc(px(camera[4]),py(camera[5]),6,0,Math.PI*2);ctx.strokeStyle="#b9f08b";ctx.lineWidth=2;ctx.stroke();dot(camera[1],camera[2],"#b9f08b","C");
+for(const [actor,color] of [["A","#f9cb69"],["B","#8dcaff"]]){const [x,y]=pos[actor];if(state.tab==="actors"){const angle=heading[actor]*Math.PI/180;line(px(x),py(y),px(x-Math.sin(angle)*.7),py(y+Math.cos(angle)*.7),color,2)}dot(x,y,color,actor)}
+$("#maptext").textContent=(state.tab==="actors"?"Перетащи A/B — актёры, C — первая камера, кольцо — точка взгляда":state.tab==="camera"?"Перетащи зелёную камеру C или кольцо цели":titleFor(i))+" · высота камеры "+camera[3]+" · высота цели "+camera[6]+(state.tab==="timeline"?" · позиции после заданных перемещений":"");drawElevation(camera)}
+function drawElevation(camera){
+ const c=$("#elevation");if(!c)return;const ctx=c.getContext("2d"),W=c.width,H=c.height,cz=camera[3],tz=camera[6],distance=Math.hypot(camera[4]-camera[1],camera[5]-camera[2]),pitch=Math.atan2(tz-cz,distance)*180/Math.PI;
+ const hi=Math.max(3,Math.ceil(Math.max(cz,tz)+1)),lo=Math.min(-1,Math.floor(Math.min(cz,tz)-1)),scale=state.heightDrag?.scale??Math.min((W-110)/Math.max(distance,1),(H-58)/(hi-lo)),x0=state.heightDrag?.x0??(W-distance*scale)/2,ground=state.heightDrag?.ground??(H-(hi-lo)*scale)/2+hi*scale,py=z=>ground-z*scale,x1=x0+distance*scale;
+ ctx.clearRect(0,0,W,H);ctx.fillStyle="#10171a";ctx.fillRect(0,0,W,H);
+ function line(x1,y1,x2,y2,color,width=1){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+ ctx.fillStyle="#7e9198";ctx.font="12px system-ui";let gridStep=scale<16?5:1;
+ for(let h=Math.ceil(lo/gridStep)*gridStep;h<=hi;h+=gridStep){const y=py(h);if(y<0||y>H)continue;line(0,y,W,y,h===0?"#65786f":"#263336",h===0?2:1);ctx.fillText(h===0?"0 · уровень площадки":String(h)+" м",9,y-5)}
+ ctx.setLineDash([5,4]);line(x0,ground,x0,py(cz),"#8caa91");line(x1,ground,x1,py(tz),"#8caa91");ctx.setLineDash([]);line(x0,py(cz),x1,py(tz),"#b9f08b",2);
+ function point(x,y,label,ring=false){ctx.beginPath();ctx.arc(x,y,11,0,Math.PI*2);ctx.fillStyle=ring?"#182521":"#b9f08b";ctx.fill();ctx.strokeStyle="#b9f08b";ctx.lineWidth=2;ctx.stroke();ctx.fillStyle=ring?"#b9f08b":"#152018";ctx.font="bold 12px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(label,x,y);ctx.textAlign="left";ctx.textBaseline="alphabetic"}
+ point(x0,py(cz),"C");point(x1,py(tz),"•",true);
+ ctx.font="12px system-ui";ctx.fillStyle="#d6e5d7";const labelY=Math.max(15,Math.min(H-10,py(cz)-18));ctx.fillText("Камера",Math.max(3,Math.min(W-64,x0-23)),labelY);
+ ctx.fillText("Цель",Math.max(3,Math.min(W-40,x1+15)),Math.max(15,Math.min(H-10,py(tz)+(Math.abs(cz-tz)<.5?-18:4))));
+ $("#height-camera").textContent=cz.toFixed(2)+" м";$("#height-target").textContent=tz.toFixed(2)+" м";$("#pitch").textContent=(pitch>0?"+":"")+pitch.toFixed(1)+"°";
+ $("#elevationtext").textContent="Горизонтальная дистанция: "+distance.toFixed(2)+" м · "+(pitch<-.05?"камера смотрит вниз":pitch>.05?"камера смотрит вверх":"камера смотрит горизонтально")+(cz<0||tz<0?" · внимание: ниже базового уровня":"");
+ state.elevation={camera,scale,ground,x0,x1,markers:[{index:3,x:x0,y:py(cz)},{index:6,x:x1,y:py(tz)}]};
+}
+function wireElevation(){const c=$("#elevation");if(!c)return;
+ const coord=ev=>{const r=c.getBoundingClientRect();return {x:(ev.clientX-r.left)*c.width/r.width,y:(ev.clientY-r.top)*c.height/r.height}};
+ const pick=ev=>{if(!state.elevation||!["actors","camera"].includes(state.tab))return null;const p=coord(ev),matches=state.elevation.markers.map(m=>({m,d:Math.hypot(m.x-p.x,m.y-p.y)})).sort((a,b)=>a.d-b.d);return matches[0]?.d<=23?matches[0].m:null};
+ c.addEventListener("pointerdown",ev=>{if(state.busy||state.heightDrag)return;const m=pick(ev);if(!m)return;const e=state.elevation,p=coord(ev);remember();state.heightDrag={camera:e.camera,index:m.index,scale:e.scale,ground:e.ground,x0:e.x0,offset:e.camera[m.index]-(e.ground-p.y)/e.scale,pointer:ev.pointerId};c.setPointerCapture(ev.pointerId);c.style.cursor="ns-resize";ev.preventDefault()});
+ c.addEventListener("pointermove",ev=>{if(!state.heightDrag){c.style.cursor=pick(ev)?"ns-resize":"default";return}const d=state.heightDrag;if(ev.pointerId!==d.pointer)return;const p=coord(ev),z=(d.ground-p.y)/d.scale+d.offset;d.camera[d.index]=Math.round(Math.max(-20,Math.min(20,z))*100)/100;refresh()});
+ function end(ev){if(!state.heightDrag||ev.pointerId!==state.heightDrag.pointer)return;state.heightDrag=null;if(c.hasPointerCapture(ev.pointerId))c.releasePointerCapture(ev.pointerId);c.style.cursor="ns-resize";render()}
+ c.addEventListener("pointerup",end);c.addEventListener("pointercancel",end)
+}
+wireElevation();
+function canvasPoint(ev){const c=$("#map"),r=c.getBoundingClientRect();return {x:(ev.clientX-r.left)*c.width/r.width-c.width/2,y:c.height/2-(ev.clientY-r.top)*c.height/r.height}}
+function pickMarker(ev){if(!state.map)return null;const p=canvasPoint(ev),m=state.map.markers.map(marker=>({marker,d:Math.hypot(p.x-marker.row[marker.x]*state.map.scale,p.y-marker.row[marker.y]*state.map.scale)})).sort((a,b)=>a.d-b.d);return m[0]?.d<=23?m[0].marker:null}
+function wireMap(){const c=$("#map");c.style.touchAction="none";
+c.addEventListener("pointerdown",ev=>{if(state.busy||!state.scene||state.drag)return;const m=pickMarker(ev);if(!m)return;const p=canvasPoint(ev);remember();state.drag={...m,scale:state.map.scale,dx:m.row[m.x]-p.x/state.map.scale,dy:m.row[m.y]-p.y/state.map.scale,pointer:ev.pointerId};c.setPointerCapture(ev.pointerId);c.style.cursor="grabbing";ev.preventDefault()});
+c.addEventListener("pointermove",ev=>{if(!state.drag){c.style.cursor=pickMarker(ev)?"grab":"default";return}const d=state.drag;if(ev.pointerId!==d.pointer)return;const p=canvasPoint(ev),clamp=v=>Math.round(Math.max(-d.limit,Math.min(d.limit,v))*100)/100;d.row[d.x]=clamp(p.x/d.scale+d.dx);d.row[d.y]=clamp(p.y/d.scale+d.dy);refresh()});
+function finish(ev){if(!state.drag||ev.pointerId!==state.drag.pointer)return;state.drag=null;if(c.hasPointerCapture(ev.pointerId))c.releasePointerCapture(ev.pointerId);c.style.cursor="grab";render()}
+c.addEventListener("pointerup",finish);c.addEventListener("pointercancel",finish);
+}
+wireMap();
+for(const [img,src] of [[stageImage,"/stage.jpg"],[scoutImage,"/stage-scout.jpg"],[radarImage,"/world-map.png"]])if(img){img.onload=()=>{if(state.scene)drawMap()};img.src=src}
+async function loadOfflineStage(){
+ if(typeof Image!=="function")return;
+ const generation=++previewGeneration,x=sceneLocation.x,y=sceneLocation.y,q="?x="+encodeURIComponent(x)+"&y="+encodeURIComponent(y);
+ offlineMeta=null;offlineImage=null;
+ try{const r=await fetch("/api/offline-stage"+q);if(!r.ok)return;const meta=await r.json();if(generation!==previewGeneration)return;const img=new Image();img.onload=()=>{if(generation!==previewGeneration)return;offlineMeta=meta;offlineImage=img;if(state.scene)drawMap()};img.src="/offline-stage.png"+q}
+ catch{}
+}
+if(typeof window.addEventListener==="function")window.addEventListener("gta-location-saved",ev=>{sceneLocation.x=Number(ev.detail.x);sceneLocation.y=Number(ev.detail.y);loadOfflineStage();if(state.scene)drawMap()});
+function render(){normalize();renderSetup();renderCamera();renderTimeline();setTab(state.tab);refresh()}
+function log(t,error=false){$("#log").textContent=t;$("#log").classList.toggle("error",error)}
+async function action(name,confirmText){if(state.busy||!state.scene)return;if(confirmText&&!window.confirm(confirmText))return;state.busy=true;const buttons=[...document.querySelectorAll("header button,#status,#install,#record,#restore")];buttons.forEach(b=>b.disabled=true);log(name==="record"?"Вернись в GTA и оставь её активной до конца записи (36 сек.)…":"Выполняется…");try{const r=await fetch("/api/"+name,{method:"POST",headers:{"Content-Type":"application/json","X-Scene-Token":state.token},body:JSON.stringify({scene:source(),confirmed:!!confirmText})});const j=await r.json();if(!r.ok)throw Error(j.error);log(j.message)}catch(err){log(err.message,true)}finally{state.busy=false;buttons.forEach(b=>b.disabled=false);refresh()}}
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+$("#add-action").onclick=()=>change(()=>{const type=$("#add-type").value;state.scene.push([...defaults[type]]);state.selected=state.scene.length-1});
+$("#validate").onclick=()=>action("validate");$("#save").onclick=()=>action("save");$("#status").onclick=()=>action("status");$("#install").onclick=()=>action("install","GTA полностью закрыта? Установка заменит игровой сценарий. Сохранения нельзя загружать или записывать.");$("#restore").onclick=()=>action("restore","GTA полностью закрыта? Вернуть оригинальный игровой сценарий?");$("#record").onclick=()=>action("record","Записать окно FX без звука? После подтверждения сразу вернись в GTA и не переключай окна до конца записи.");
+$("#example").onclick=()=>{if(confirm("Загрузить исходный пример в редактор?"))change(()=>{state.scene=parse(state.example);state.selected=4;state.camera=4})};$("#undo").onclick=()=>{if(state.history.length){state.scene=JSON.parse(state.history.pop());render()}};
+fetch("/api/scene").then(x=>x.json()).then(j=>{state.token=j.token;state.example=j.example;if(j.location){sceneLocation.x=Number(j.location.x);sceneLocation.y=Number(j.location.y)}state.scene=parse(j.scene);render();loadOfflineStage();log("Редактор готов. GTA не изменена.")}).catch(e=>log(e.message,true));

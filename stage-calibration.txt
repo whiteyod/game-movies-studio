@@ -1,0 +1,11 @@
+# Temporary camera calibration footage; does not replace user's saved scene.
+actors 20 46
+time 12 00
+start A -4 0 270
+start B 4 0 90
+camera 0 -0.02 20 0 0 0
+show
+wait 6000
+walk A -17 0
+walk B 17 0
+wait 16000
